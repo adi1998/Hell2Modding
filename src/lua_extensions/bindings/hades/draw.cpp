@@ -662,6 +662,80 @@ namespace lua::hades::draw
 
 		// Lua API: Function
 		// Table: data
+		// Name: override_mesh_texture
+		// Param: entry_name: string
+		// Param: mesh_name: string
+		// Param: texture_name: string
+		// Resolves the entry's mesh textures up-front.  Useful for
+		// entries that aren't in the active scene (loaded-but-not-drawn
+		// variants) so their first drawn frame doesn't render white.
+		ns.set_function("override_mesh_texture", [](const std::string& entry, const std::string& mesh_name, const std::string& texture_name) -> bool {
+			static auto Lookup = *big::hades2_symbol_to_address["sgg::HashGuid::Lookup"]
+			    .as_func<sgg::HashGuid*(sgg::HashGuid*, const char*, size_t)>();
+			static auto GetTexture = big::hades2_symbol_to_address["sgg::GameAssetManager::GetTexture"]
+			    .as_func<void(void*, uint32_t*, uint32_t)>();
+			if (!Lookup || !GetTexture)
+			{
+				LOG(ERROR) << "override_mesh_texture: required symbols missing";
+				return 0;
+			}
+
+			sgg::HashGuid guid{};
+			Lookup(&guid, entry.c_str(), entry.size());
+			if (!guid.mId)
+			{
+				LOG(WARNING) << "override_mesh_texture: hash=0 for '" << entry << "'";
+				return 0;
+			}
+
+			sgg::HashGuid mesh_name_guid{};
+			Lookup(&mesh_name_guid, mesh_name.c_str(), mesh_name.size());
+			if (!mesh_name_guid.mId)
+			{
+				LOG(WARNING) << "override_mesh_texture: hash=0 for '" << mesh_name << "'";
+				return 0;
+			}
+
+			sgg::HashGuid texture_name_guid{};
+			Lookup(&texture_name_guid, texture_name.c_str(), texture_name.size());
+			if (!texture_name_guid.mId)
+			{
+				LOG(WARNING) << "override_mesh_texture: hash=0 for '" << texture_name << "'";
+				return 0;
+			}
+
+			ModelDataNode* node = find_model_data_node(guid.mId);
+			if (!node)
+			{
+				LOG(WARNING) << "override_mesh_texture: entry '" << entry << "' not found";
+				return 0;
+			}
+
+			GrannyMeshData* meshes = nullptr;
+			size_t mesh_count = 0;
+			if (!get_entry_meshes(node, &meshes, &mesh_count)) return 0;
+
+			bool override_success = false;
+			for (size_t i = 0; i < mesh_count; i++)
+			{
+				GrannyMeshData& gmd = meshes[i];
+
+				// PrepDraw only fills the texture handle for main meshes;
+				// outlines and shadows resolve through other paths.
+				if (gmd.mesh_type != 0) continue;
+				if (gmd.texture_name_hash == 0) continue;
+
+				if (gmd.mesh_name_hash == mesh_name_guid.mId) {
+					gmd.texture_name_hash = texture_name_guid.mId;
+					override_success = true;
+					LOG(INFO) << "override_mesh_texture: override successful for mesh " << mesh_name;
+				}
+			}
+			return override_success;
+		});
+
+		// Lua API: Function
+		// Table: data
 		// Name: draw_set_mesh_visible
 		// Param: entry_name: string: Model entry (e.g. "HecateHub_Mesh").
 		// Param: mesh_name: string: Mesh name inside that entry (e.g. "TorusHubMesh").
